@@ -207,6 +207,62 @@
       '<circle cx="' + px(m.reference_tvl_usd).toFixed(1) + '" cy="' + py(m.fitted.ratio_at_reference).toFixed(1) + '" r="2.6" fill="#58f2a8"/></svg>';
   }
 
+  // The sandbox: three weights a reader can move, and the top of the board re-forming under them.
+  function sandboxCard() {
+    var m = D.model;
+    return '<section class="card wide sandbox"><div class="sb-controls">' +
+      '<h3>Sandbox: move the model</h3>' +
+      '<p class="hint">The board handed in uses the fitted values. Drag a weight to see what each one does to the top of the board.</p>' +
+      '<label>Rise from 7-day growth <b id="sb-gv">' + m.growth_up_weight.toFixed(2) + '</b><input id="sb-g" type="range" min="0" max="100" value="' + Math.round(m.growth_up_weight * 100) + '"></label>' +
+      '<label>Size elasticity <b id="sb-ev">' + m.fitted.size_elasticity.toFixed(2) + '</b><input id="sb-e" type="range" min="-60" max="0" value="' + Math.round(m.fitted.size_elasticity * 100) + '"></label>' +
+      '<label>Readiness half-life, days <b id="sb-tv">' + m.readiness_tau_days + '</b><input id="sb-t" type="range" min="200" max="1000" step="20" value="' + m.readiness_tau_days + '"></label>' +
+      '<button class="toggle" id="sb-reset" type="button">Reset to the fitted model</button></div>' +
+      '<div class="sb-preview"><table><thead><tr><th>#</th><th>Protocol</th><th>From</th><th>Now</th><th>Δ</th></tr></thead><tbody id="sb-body"></tbody></table></div>' +
+      '</section>';
+  }
+
+  function applySandbox() {
+    var m = D.model;
+    var gw = Number($('sb-g').value) / 100;
+    var ee = Number($('sb-e').value) / 100;
+    var tau = Number($('sb-t').value);
+    $('sb-gv').textContent = gw.toFixed(2);
+    $('sb-ev').textContent = ee.toFixed(2);
+    $('sb-tv').textContent = tau + ' d';
+    var out = D.rows.map(function (r) {
+      var g = Math.max(-95, Math.min(400, r.change_7d === null ? 0 : r.change_7d));
+      var growth = g >= 0 ? 1 + gw * Math.tanh(g / m.growth_up_scale) : 1 + m.growth_down_weight * Math.tanh(g / m.growth_down_scale);
+      var ad = r.age_days === null ? m.unknown_age_days : r.age_days;
+      var readiness = m.readiness_floor + m.readiness_range * (1 - Math.exp(-Math.max(ad, 0) / tau));
+      var size = Math.max(0.45, Math.min(1.8, Math.pow(r.tvl_usd / m.reference_tvl_usd, ee)));
+      var bits = Math.min(Math.log2(Math.max(1, r.chains.length)), m.breadth_cap_bits);
+      return { r: r, v: Math.max(1, Math.round(r.tvl_usd * r.score.sector * size * growth * readiness * (1 + m.breadth_step * bits))) };
+    });
+    out.sort(function (a, b) { return b.v - a.v; });
+    $('sb-body').innerHTML = out.slice(0, 6).map(function (x, i) {
+      var d = x.v - x.r.implied_value_usd;
+      var pct = x.r.implied_value_usd ? (d / x.r.implied_value_usd) * 100 : 0;
+      var sign = d === 0 ? '·' : d > 0 ? '+' : '−';
+      return '<tr><td class="mono">' + (i + 1) + '</td><td>' + esc(x.r.name) + '</td>' +
+        '<td class="mono">' + usd(x.r.implied_value_usd) + '</td><td class="mono strong">' + usd(x.v) + '</td>' +
+        '<td class="mono ' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + sign + Math.abs(pct).toFixed(1) + '%</td></tr>';
+    }).join('');
+  }
+
+  function csvOf(list) {
+    var head = ['rank', 'slug', 'name', 'category', 'chains', 'tvl_usd', 'change_7d', 'age_days', 'implied_value_usd', 'implied_ratio'];
+    var q = function (s) { return '"' + String(s).replace(/"/g, '""') + '"'; };
+    var lines = [head.join(',')].concat(list.map(function (r) {
+      return [r.rank, q(r.slug), q(r.name), q(r.category || ''), q(r.chains.join('|')), r.tvl_usd,
+        r.change_7d === null ? '' : r.change_7d, r.age_days === null ? '' : r.age_days, r.implied_value_usd, r.implied_ratio].join(',');
+    }));
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'token-radar.csv';
+    a.click();
+  }
+
   function modelView() {
     var m = D.model;
     // The multiple the board uses, recomputed here from the prior, the live observations and their
@@ -239,6 +295,7 @@
       '<div class="chart">' + calibrationChart() +
       '<p class="hint">Each dot is one live-token protocol the fit read (' + m.fitted.samples + '); the green line is the fitted relation, ' +
       mult(m.fitted.ratio_at_reference) + ' at $100M of TVL and ' + m.fitted.size_elasticity.toFixed(2) + ' per e-fold of size.</p></div></section>' +
+      sandboxCard() +
       '<section class="card wide"><h3>Sector multiples, from the snapshot’s own live tokens</h3>' +
       '<p class="hint">A prior, the live observations in that category, their median FDV/TVL, and the multiple the board uses. ' +
       'A category needs ' + m.shrink_weight + ' or more live tokens before its median moves the prior; rows marked <sup>p</sup> keep the prior.</p>' +
@@ -380,6 +437,16 @@
         '<span class="sep">·</span><em>every row recomputed from the snapshot</em>';
     }
     if (state.slug && bySlug[state.slug]) openDetail(state.slug);
+    if (state.tab === 'model') {
+      applySandbox();
+      ['sb-g', 'sb-e', 'sb-t'].forEach(function (id) { $(id).addEventListener('input', applySandbox); });
+      $('sb-reset').addEventListener('click', function () {
+        $('sb-g').value = String(Math.round(D.model.growth_up_weight * 100));
+        $('sb-e').value = String(Math.round(D.model.fitted.size_elasticity * 100));
+        $('sb-t').value = String(D.model.readiness_tau_days);
+        applySandbox();
+      });
+    }
     syncHash();
   }
 
@@ -405,6 +472,7 @@
   $('watch').addEventListener('click', function () { state.watch = !state.watch; render(); });
   $('sort').addEventListener('change', function (e) { state.sort = e.target.value; state.dir = e.target.value === 'name' ? 1 : -1; render(); });
   $('dir').addEventListener('click', function () { state.dir = -state.dir; render(); });
+  $('csv').addEventListener('click', function () { csvOf(visible()); });
   $('tabs').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-tab]');
     if (!b) return;
