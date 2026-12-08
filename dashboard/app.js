@@ -76,6 +76,7 @@
     growth: function (r) { return r.change_7d === null ? -999 : r.change_7d; },
     age: function (r) { return r.age_days === null ? -1 : r.age_days; },
     ratio: function (r) { return r.implied_ratio; },
+    odds: function (r) { return r.odds; },
     name: function (r) { return r.name.toLowerCase(); }
   };
   function visible() {
@@ -106,7 +107,7 @@
 
   function tabs() {
     var live = D.rows.length ? D.stats.live : 0;
-    var defs = [['board', 'Board', D.rows.length], ['live', 'Trades already', live], ['model', 'Model', '']];
+    var defs = [['board', 'Board', D.rows.length], ['ledger', 'Ledger', D.ledger.length], ['live', 'Trades already', live], ['model', 'Model', '']];
     $('tabs').innerHTML = defs.map(function (d) {
       return '<button role="tab" data-tab="' + d[0] + '"' + (state.tab === d[0] ? ' class="on" aria-selected="true"' : '') + '>' +
         esc(d[1]) + (d[2] === '' ? '' : ' <span>' + d[2] + '</span>') + '</button>';
@@ -132,6 +133,7 @@
       '<th class="c-num" data-sort="tvl">TVL' + arrow('tvl') + '</th>' +
       '<th class="c-num" data-sort="growth">7d' + arrow('growth') + '</th>' +
       '<th class="c-num" data-sort="age">No token' + arrow('age') + '</th>' +
+      '<th class="c-num" data-sort="odds">P(token)' + arrow('odds') + '</th>' +
       '<th class="c-num" data-sort="ratio">Implied/TVL' + arrow('ratio') + '</th>' +
       '<th class="c-imp" data-sort="implied">Implied launch value' + arrow('implied') + '</th>' +
       '</tr></thead></table></div>';
@@ -146,12 +148,33 @@
         '<td class="c-num mono">' + usd(r.tvl_usd) + '</td>' +
         '<td class="c-num mono ' + cls(r.change_7d) + '">' + pct(r.change_7d) + '</td>' +
         '<td class="c-num mono">' + age(r.age_days) + '</td>' +
+        '<td class="c-num"><span class="odds"><i style="width:' + Math.round(r.odds * 100) + '%"></i></span><span class="mono oddsv">' + Math.round(r.odds * 100) + '%</span></td>' +
         '<td class="c-num mono">' + r.implied_ratio.toFixed(3) + '×</td>' +
         '<td class="c-imp"><span class="v mono">' + usd(r.implied_value_usd) + '</span>' +
-          '<span class="track"><i style="width:' + w + '%"></i></span></td>' +
+          '<span class="track"><i class="band" style="left:' + Math.max(0, Math.min(99, (r.range_low / MAX) * 100)).toFixed(1) + '%;width:' + Math.max(1.5, Math.min(100, ((r.range_high - r.range_low) / MAX) * 100)).toFixed(1) + '%"></i>' +
+          '<i class="pin" style="left:' + Math.round((r.implied_value_usd / MAX) * 100) + '%"></i></span></td>' +
         '</tr>';
     }).join('');
     return head + '<div class="tbody"><table><tbody>' + body + '</tbody></table></div>';
+  }
+
+  function ledgerView() {
+    var ranked = D.ledger.filter(function (l) { return l.status === 'ranked'; }).length;
+    var trading = D.ledger.filter(function (l) { return l.status === 'live-token'; }).length;
+    var aside = D.ledger.length - ranked - trading;
+    var rows = D.ledger.map(function (l) {
+      var label = l.status === 'ranked' ? 'ranked' : l.status === 'live-token' ? 'trades' : 'set aside';
+      return '<tr><td class="c-proto"><span class="nm">' + esc(l.name) + '</span><span class="sl">' + esc(l.slug) + '</span></td>' +
+        '<td class="c-cat">' + esc(l.category || 'none') + '</td>' +
+        '<td class="c-num mono">' + usd(l.tvl_usd) + '</td>' +
+        '<td class="c-cat"><span class="lstatus ' + l.status + '">' + label + '</span></td>' +
+        '<td class="c-cat">' + esc(l.reason || '—') + '</td></tr>';
+    }).join('');
+    return '<div class="note">Every record in the snapshot and what the radar did with it: <b>' + ranked + '</b> ranked, ' +
+      '<b>' + trading + '</b> already trading and kept out of the board, <b>' + aside + '</b> set aside, each with the reason.</div>' +
+      '<div class="thead"><table><thead><tr><th class="c-proto">Protocol</th><th class="c-cat">Category</th>' +
+      '<th class="c-num">TVL</th><th class="c-cat">Status</th><th class="c-cat">Why</th></tr></thead></table></div>' +
+      '<div class="tbody"><table><tbody>' + rows + '</tbody></table></div>';
   }
 
   function liveView() {
@@ -295,6 +318,15 @@
       '<div class="chart">' + calibrationChart() +
       '<p class="hint">Each dot is one live-token protocol the fit read (' + m.fitted.samples + '); the green line is the fitted relation, ' +
       mult(m.fitted.ratio_at_reference) + ' at $100M of TVL and ' + m.fitted.size_elasticity.toFixed(2) + ' per e-fold of size.</p></div></section>' +
+      '<section class="card"><h3>Validation, out of sample</h3>' +
+      '<p>Token odds are fitted on every protocol and scored on the half the fit did not see: <b>' + D.odds_model.auc_holdout.toFixed(3) +
+      '</b> AUC and <b>' + D.odds_model.logloss_holdout.toFixed(3) + '</b> log-loss against a base rate of <b>' + D.odds_model.base_rate.toFixed(3) +
+      '</b>, over ' + D.odds_model.samples + ' protocols in ' + D.odds_model.folds + ' folds.</p>' +
+      '<p>The implied value is the fitted FDV/TVL line applied to the protocol’s TVL. The live tokens scatter <b>' + D.spread.q25.toFixed(2) +
+      '× to ' + D.spread.q75.toFixed(2) + '×</b> around that line, which is the P25–P75 band every row carries, at a log RMSE of <b>' +
+      D.spread.rmse_log.toFixed(2) + '</b> over ' + D.spread.n + ' protocols; the band holds ' +
+      Math.round(D.spread.covered * 100) + '% of them, as an interquartile range should.</p>' +
+      '<p>The odds model reads log TVL, log age, 7-day growth, chain breadth and the category’s live-token share; its weights are printed here so a reader can re-fit it.</p></section>' +
       sandboxCard() +
       '<section class="card wide"><h3>Sector multiples, from the snapshot’s own live tokens</h3>' +
       '<p class="hint">A prior, the live observations in that category, their median FDV/TVL, and the multiple the board uses. ' +
@@ -340,6 +372,9 @@
       '<div class="tiles">' + tiles + '</div>' +
       '<div class="math mono">' + usd(r.tvl_usd) + ' × ' + r.score.sector.toFixed(2) + ' × ' + r.score.size.toFixed(2) + ' × ' +
       r.score.growth.toFixed(2) + ' × ' + r.score.readiness.toFixed(2) + ' × ' + r.score.breadth.toFixed(2) + ' = ' + usd(r.implied_value_usd) + '</div>' +
+      '<div class="mini">P(token) <b>' + Math.round(r.odds * 100) + '%</b> · P25–P75 <b>' + usd(r.range_low) + '–' + usd(r.range_high) +
+      '</b> · net <b>' + (r.economics.net_week_usd < 0 ? '−' : '') + '$' + Math.abs(r.economics.net_week_usd).toFixed(2) + '/wk</b> on ' +
+      usd(r.economics.capital_usd) + ' over ' + r.economics.weeks.toFixed(0) + ' weeks</div>' +
       '<dl class="kv"><div><dt>TVL</dt><dd class="mono">' + usd(r.tvl_usd) + '</dd></div>' +
       '<div><dt>7-day change</dt><dd class="mono ' + cls(r.change_7d) + '">' + pct(r.change_7d) + '</dd></div>' +
       '<div><dt>Listed</dt><dd class="mono">' + (r.listed_at || 'not recorded') + '</dd></div>' +
@@ -421,7 +456,7 @@
     $('watch').classList.toggle('on', state.watch);
     $('dir').textContent = state.dir === 1 ? '↑' : '↓';
     activeChips();
-    var view = state.tab === 'board' ? boardView() : state.tab === 'live' ? liveView() : modelView();
+    var view = state.tab === 'board' ? boardView() : state.tab === 'live' ? liveView() : state.tab === 'ledger' ? ledgerView() : modelView();
     $('view').innerHTML = view;
     var boardTab = state.tab === 'board';
     $('toolbar').style.display = boardTab ? '' : 'none';

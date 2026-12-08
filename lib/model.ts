@@ -201,6 +201,10 @@ export interface BoardRow {
   token_status: 'pre-token';
   implied_value_usd: number;
   implied_ratio: number;
+  odds: number;
+  range_low: number;
+  range_high: number;
+  economics: Economics;
   score: {
     sector: number;
     size: number;
@@ -242,6 +246,9 @@ export interface RadarData {
   live: LiveRow[];
   /** Every live-token FDV/TVL observation the fit read, for the calibration chart. */
   calibration: { tvl_usd: number; ratio: number }[];
+  odds_model: OddsModel;
+  spread: { sigma: number; q25: number; q75: number; rmse_log: number; covered: number; n: number };
+  ledger: { slug: string; name: string; category: string | null; tvl_usd: number; status: 'ranked' | 'live-token' | 'set-aside'; reason: string | null }[];
 }
 
 const DAY_MS = 86_400_000;
@@ -616,7 +623,7 @@ export function liveProtocols(snapshot: Snapshot): LiveRow[] {
 }
 
 /** The ranked board: the watchlist first, then the pre-token protocols below the floor by TVL. */
-export function buildBoard(snapshot: Snapshot, model: ModelInfo): BoardRow[] {
+export function buildBoard(snapshot: Snapshot, model: ModelInfo, odds: OddsModel, spread: { q25: number; q75: number }, shares: Map<string, number>): BoardRow[] {
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const chosen = new Map<string, SnapshotProtocol>();
   for (const slug of snapshot.watchlist) {
@@ -631,37 +638,60 @@ export function buildBoard(snapshot: Snapshot, model: ModelInfo): BoardRow[] {
   const watch = new Set(snapshot.watchlist);
   const scored = [...chosen.values()].map((p) => ({ p, s: scoreProtocol(p, snapshot.as_of, model) }));
   scored.sort((a, b) => b.s.implied - a.s.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
-  return scored.map(({ p, s }, i) => ({
-    rank: i + 1,
-    slug: p.slug,
-    name: p.name,
-    category: p.category,
-    chains: p.chains,
-    tvl_usd: p.tvl_usd,
-    change_7d: p.change_7d,
-    age_days: s.age_days,
-    listed_at: p.listed_at,
-    watchlist: watch.has(p.slug),
-    token_status: 'pre-token',
-    implied_value_usd: s.implied,
-    implied_ratio: Math.round((s.implied / p.tvl_usd) * 1e4) / 1e4,
-    score: {
-      sector: s.sector_multiple,
-      size: s.size_multiple,
-      growth: s.growth_multiple,
-      readiness: s.readiness_multiple,
-      breadth: s.breadth_multiple,
-      growth_pct: s.growth_pct,
-    },
-    farm_steps: farmSteps(p, s),
-  }));
+  return scored.map(({ p, s }, i) => {
+    const o = oddsFor(p, snapshot.as_of, odds, shares);
+    return {
+      rank: i + 1,
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      chains: p.chains,
+      tvl_usd: p.tvl_usd,
+      change_7d: p.change_7d,
+      age_days: s.age_days,
+      listed_at: p.listed_at,
+      watchlist: watch.has(p.slug),
+      token_status: 'pre-token',
+      implied_value_usd: s.implied,
+      implied_ratio: Math.round((s.implied / p.tvl_usd) * 1e4) / 1e4,
+      odds: o,
+      range_low: Math.max(1, Math.round(s.implied * spread.q25)),
+      range_high: Math.max(2, Math.round(s.implied * spread.q75)),
+      economics: economicsFor(p, o, s.implied, s.age_days),
+      score: {
+        sector: s.sector_multiple,
+        size: s.size_multiple,
+        growth: s.growth_multiple,
+        readiness: s.readiness_multiple,
+        breadth: s.breadth_multiple,
+        growth_pct: s.growth_pct,
+      },
+      farm_steps: farmSteps(p, s),
+    };
+  });
 }
 
 /** Everything the dashboard renders. */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const model = fitModel(snapshot);
-  const board = buildBoard(snapshot, model);
+  const shares = categoryShares(snapshot);
+  const odds = trainOdds(snapshot);
+  const spread = ratioSpread(snapshot, model);
+  const board = buildBoard(snapshot, model, odds, spread, shares);
   const live = liveProtocols(snapshot);
+  const ranked = new Set(board.map((r) => r.slug));
+  const ledger = snapshot.protocols.map((p) => {
+    const status: 'ranked' | 'live-token' | 'set-aside' = ranked.has(p.slug) ? 'ranked' : hasToken(p) ? 'live-token' : 'set-aside';
+    let reason: string | null = null;
+    if (status === 'set-aside') {
+      if (NOT_A_LAUNCH.has(p.category ?? '')) reason = p.category ?? 'wrapper';
+      else if (WRAPPER_WORD.test(p.name)) reason = 'wrapped or staked name';
+      else if (EXCHANGE_NAME.test(p.name)) reason = 'exchange product';
+      else if (/\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/.test(p.name)) reason = 'versioned pool';
+      else reason = 'not a launch candidate';
+    }
+    return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, status, reason };
+  });
   const top10 = board.slice(0, 10).reduce((n, r) => n + r.implied_value_usd, 0);
   const total = board.reduce((n, r) => n + r.implied_value_usd, 0);
   const radar: RadarData = {
@@ -687,6 +717,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       .filter((r) => Number.isFinite(r.ratio) && r.ratio >= MIN_RATIO && r.ratio <= MAX_RATIO)
       .slice(0, 200)
       .map((r) => ({ tvl_usd: r.tvl_usd, ratio: Math.round(r.ratio * 1e4) / 1e4 })),
+    odds_model: odds,
+    spread,
+    ledger,
   };
   return { board, radar };
 }
@@ -749,4 +782,204 @@ export function parseSnapshot(text: string): Snapshot {
     };
   });
   return { as_of: o.as_of, source: o.source, floor_usd: o.floor_usd, protocols, watchlist: o.watchlist as string[] };
+}
+
+// ---------------------------------------------------------------- token odds, validation, ranges
+
+/** Whether a protocol's record carries a token (the label the odds model is trained on). */
+export function hasToken(p: SnapshotProtocol): boolean {
+  return p.mcap_usd !== null || p.gecko_id !== null || p.symbol !== null;
+}
+
+export interface OddsModel {
+  weights: number[];
+  intercept: number;
+  base_rate: number;
+  auc_in: number;
+  auc_holdout: number;
+  logloss_holdout: number;
+  samples: number;
+  positives: number;
+  folds: number;
+}
+
+/** A protocol's features for the odds model: size, age, growth, breadth, and its category's live share. */
+function oddsFeatures(p: SnapshotProtocol, asOf: string, catShare: number): number[] {
+  const age = ageDays(asOf, p.listed_at) ?? 365;
+  const tvl = Math.log10(Math.max(1e5, p.tvl_usd));
+  const ageL = Math.log10(Math.max(30, age));
+  const g = Math.max(-50, Math.min(100, p.change_7d ?? 0)) / 50;
+  const ch = Math.log2(Math.max(1, p.chains.length));
+  return [1, (tvl - 7.5) / 1.2, (ageL - 2.7) / 0.5, g, (ch - 0.8) / 0.8, (catShare - 0.4) / 0.3];
+}
+
+const sigmoid = (z: number): number => 1 / (1 + Math.exp(-z));
+const dot = (a: number[], b: number[]): number => a.reduce((s, x, i) => s + x * b[i]!, 0);
+
+/** Fit logistic weights by gradient descent, deterministic from a zero start. */
+function fitLogistic(X: number[][], Y: number[], iterations: number, lr: number): number[] {
+  const w = new Array(X[0]!.length).fill(0);
+  const n = X.length;
+  for (let it = 0; it < iterations; it++) {
+    const g = new Array(w.length).fill(0);
+    for (let i = 0; i < n; i++) {
+      const e = sigmoid(dot(X[i]!, w)) - Y[i]!;
+      for (let j = 0; j < w.length; j++) g[j]! += e * X[i]![j]!;
+    }
+    for (let j = 0; j < w.length; j++) w[j]! -= (lr * g[j]!) / n;
+  }
+  return w;
+}
+
+/** Rank-based AUC: the chance a positive scores above a negative. */
+function aucOf(scores: number[], labels: number[]): number {
+  const idx = scores.map((_, i) => i).sort((a, b) => scores[a]! - scores[b]!);
+  let rank = 1;
+  let sumPos = 0;
+  let pos = 0;
+  for (let k = 0; k < idx.length; ) {
+    let end = k;
+    while (end + 1 < idx.length && scores[idx[end + 1]!] === scores[idx[k]!]) end++;
+    const avgRank = (rank + (rank + (end - k))) / 2;
+    for (let q = k; q <= end; q++) if (labels[idx[q]!] === 1) { sumPos += avgRank; pos++; }
+    rank += end - k + 1;
+    k = end + 1;
+  }
+  const neg = labels.length - pos;
+  return pos === 0 || neg === 0 ? 0.5 : (sumPos - (pos * (pos + 1)) / 2) / (pos * neg);
+}
+
+function logLoss(scores: number[], labels: number[]): number {
+  let s = 0;
+  for (let i = 0; i < scores.length; i++) {
+    const p = Math.min(1 - 1e-9, Math.max(1e-9, scores[i]!));
+    s += labels[i] === 1 ? -Math.log(p) : -Math.log(1 - p);
+  }
+  return s / scores.length;
+}
+
+/** The live-token share of each category, the one categorical feature the odds model reads. */
+export function categoryShares(snapshot: Snapshot): Map<string, number> {
+  const tot = new Map<string, number>();
+  const live = new Map<string, number>();
+  for (const p of snapshot.protocols) {
+    const c = p.category ?? '(none)';
+    tot.set(c, (tot.get(c) ?? 0) + 1);
+    if (hasToken(p)) live.set(c, (live.get(c) ?? 0) + 1);
+  }
+  const out = new Map<string, number>();
+  for (const [c, n] of tot) out.set(c, (live.get(c) ?? 0) / n);
+  return out;
+}
+
+/** Fold a slug into one of two halves, deterministically. */
+function foldOf(slug: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < slug.length; i++) h = (Math.imul(h ^ slug.charCodeAt(i), 16777619) >>> 0);
+  return h & 1;
+}
+
+/**
+ * Train the token-odds model on every protocol with a definitive record, and measure it out of
+ * sample: fit on one half, score the other, and average the two directions.
+ */
+export function trainOdds(snapshot: Snapshot): OddsModel {
+  const share = categoryShares(snapshot);
+  const X: number[][] = [];
+  const Y: number[] = [];
+  const F: number[] = [];
+  for (const p of snapshot.protocols) {
+    X.push(oddsFeatures(p, snapshot.as_of, share.get(p.category ?? '(none)') ?? 0));
+    Y.push(hasToken(p) ? 1 : 0);
+    F.push(foldOf(p.slug));
+  }
+  const wAll = fitLogistic(X, Y, 400, 0.8);
+  const aucs: number[] = [];
+  const losses: number[] = [];
+  for (const fold of [0, 1]) {
+    const trX: number[][] = [], trY: number[] = [], teX: number[][] = [], teY: number[] = [];
+    for (let i = 0; i < X.length; i++) {
+      if (F[i] === fold) { teX.push(X[i]!); teY.push(Y[i]!); } else { trX.push(X[i]!); trY.push(Y[i]!); }
+    }
+    if (trX.length < 20 || teX.length < 20) continue;
+    const w = fitLogistic(trX, trY, 400, 0.8);
+    const scores = teX.map((x) => sigmoid(dot(x, w)));
+    aucs.push(aucOf(scores, teY));
+    losses.push(logLoss(scores, teY));
+  }
+  const positives = Y.reduce((a, b) => a + b, 0);
+  return {
+    weights: wAll.slice(1).map((x) => Math.round(x * 1e4) / 1e4),
+    intercept: Math.round(wAll[0]! * 1e4) / 1e4,
+    base_rate: Math.round((positives / Y.length) * 1e4) / 1e4,
+    auc_in: Math.round(aucOf(X.map((x) => sigmoid(dot(x, wAll))), Y) * 1e4) / 1e4,
+    auc_holdout: Math.round((aucs.reduce((a, b) => a + b, 0) / Math.max(1, aucs.length)) * 1e4) / 1e4,
+    logloss_holdout: Math.round((losses.reduce((a, b) => a + b, 0) / Math.max(1, losses.length)) * 1e4) / 1e4,
+    samples: Y.length,
+    positives,
+    folds: aucs.length,
+  };
+}
+
+/** The odds a rankable protocol records a token, under the fitted model. */
+export function oddsFor(p: SnapshotProtocol, asOf: string, model: OddsModel, share: Map<string, number>): number {
+  const x = oddsFeatures(p, asOf, share.get(p.category ?? '(none)') ?? 0);
+  const z = model.intercept + x.slice(1).reduce((s, v, i) => s + v * model.weights[i]!, 0);
+  return Math.round(sigmoid(z) * 1e4) / 1e4;
+}
+
+/** The residual spread of live-token FDV/TVL around the fitted line, as the range on a value. */
+export function ratioSpread(snapshot: Snapshot, model: ModelInfo): { sigma: number; q25: number; q75: number; rmse_log: number; covered: number; n: number } {
+  const res: number[] = [];
+  for (const p of snapshot.protocols) {
+    if (!p.mcap_usd || p.mcap_usd <= 0 || p.tvl_usd < MIN_TVL) continue;
+    const r = p.mcap_usd / p.tvl_usd;
+    if (!Number.isFinite(r) || r < MIN_RATIO || r > MAX_RATIO) continue;
+    const pred = Math.exp(Math.log(model.fitted.ratio_at_reference) + model.fitted.size_elasticity * Math.log(p.tvl_usd / model.reference_tvl_usd));
+    res.push(Math.log(r) - Math.log(pred));
+  }
+  res.sort((a, b) => a - b);
+  const n = res.length;
+  const mean = res.reduce((a, b) => a + b, 0) / Math.max(1, n);
+  const variance = res.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n);
+  const q = (p: number): number => (n === 0 ? 0 : res[Math.min(n - 1, Math.max(0, Math.round(p * (n - 1))))]!);
+  const q25 = q(0.25);
+  const q75 = q(0.75);
+  const covered = res.filter((r) => r >= q25 && r <= q75).length / Math.max(1, n);
+  return {
+    sigma: Math.round(Math.sqrt(variance) * 1e4) / 1e4,
+    q25: Math.round(Math.exp(q25) * 1e4) / 1e4,
+    q75: Math.round(Math.exp(q75) * 1e4) / 1e4,
+    rmse_log: Math.round(Math.sqrt(variance) * 1e4) / 1e4,
+    covered: Math.round(covered * 1e4) / 1e4,
+    n,
+  };
+}
+
+/** What farming one position is worth a week, under the board's own numbers. */
+export interface Economics {
+  capital_usd: number;
+  weeks: number;
+  weekly_gas_usd: number;
+  expected_usd: number;
+  net_week_usd: number;
+  net_hour_usd: number;
+  verdict: 'farm' | 'marginal' | 'skip';
+}
+
+/** The farmer's share of a launched token's value, the model's one external assumption. */
+export const FARM_SHARE = 0.05;
+
+export function economicsFor(p: SnapshotProtocol, odds: number, implied: number, age: number | null): Economics {
+  const capital = p.tvl_usd >= 2_000_000_000 ? 500 : p.tvl_usd >= 500_000_000 ? 300 : p.tvl_usd >= 100_000_000 ? 200 : p.tvl_usd >= 25_000_000 ? 100 : 50;
+  const hold = age === null ? 45 : age < 180 ? 75 : age < 400 ? 60 : 45;
+  const gas = gasFor(p.chains[0] ?? '');
+  const weeks = hold / 7;
+  const expected = (odds * implied * FARM_SHARE * capital) / p.tvl_usd;
+  const weeklyGas = gas * 1.5;
+  const netWeek = expected / weeks - weeklyGas;
+  const netHour = netWeek / 1.5;
+  const verdict: Economics['verdict'] = netWeek >= 2 ? 'farm' : netWeek >= 0.3 ? 'marginal' : 'skip';
+  const r2 = (x: number): number => Math.round(x * 100) / 100;
+  return { capital_usd: capital, weeks, weekly_gas_usd: r2(weeklyGas), expected_usd: r2(expected), net_week_usd: r2(netWeek), net_hour_usd: r2(netHour), verdict };
 }
