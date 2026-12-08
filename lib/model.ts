@@ -52,6 +52,8 @@ export interface Fitted {
   size_elasticity: number;
   /** The snapshot protocols the slope was fitted on. */
   size_samples: number;
+  /** The FDV/TVL the fitted line gives at the $100M reference TVL. */
+  ratio_at_reference: number;
 }
 
 /** One category's sector multiple: the prior, the live observations, and the shrunk result. */
@@ -238,6 +240,8 @@ export interface RadarData {
   };
   rows: BoardRow[];
   live: LiveRow[];
+  /** Every live-token FDV/TVL observation the fit read, for the calibration chart. */
+  calibration: { tvl_usd: number; ratio: number }[];
 }
 
 const DAY_MS = 86_400_000;
@@ -306,8 +310,8 @@ function liveRatios(snapshot: Snapshot): Map<string, number[]> {
   return out;
 }
 
-/** The slope of log(FDV/TVL) on log(TVL) for the snapshot's live tokens at or above `minTvl`. */
-function fitElasticity(snapshot: Snapshot, minTvl: number): { slope: number; n: number } {
+/** The slope and intercept of log(FDV/TVL) on log(TVL) for the snapshot's live tokens at or above `minTvl`. */
+function fitElasticity(snapshot: Snapshot, minTvl: number): { slope: number; intercept: number; n: number } {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const p of snapshot.protocols) {
@@ -318,7 +322,7 @@ function fitElasticity(snapshot: Snapshot, minTvl: number): { slope: number; n: 
     ys.push(Math.log(r));
   }
   const n = xs.length;
-  if (n < 8) return { slope: -0.35, n };
+  if (n < 8) return { slope: -0.35, intercept: Math.log(0.2) + 0.35 * Math.log(REFERENCE_TVL), n };
   const mx = xs.reduce((a, b) => a + b, 0) / n;
   const my = ys.reduce((a, b) => a + b, 0) / n;
   let num = 0;
@@ -327,8 +331,9 @@ function fitElasticity(snapshot: Snapshot, minTvl: number): { slope: number; n: 
     num += (xs[i]! - mx) * (ys[i]! - my);
     den += (xs[i]! - mx) ** 2;
   }
-  if (den === 0) return { slope: -0.35, n };
-  return { slope: clamp(num / den, -0.45, -0.15), n };
+  if (den === 0) return { slope: -0.35, intercept: my, n };
+  const slope = clamp(num / den, -0.45, -0.15);
+  return { slope, intercept: my - slope * mx, n };
 }
 
 /** Fit the model to the snapshot: sector multiples and the size elasticity. */
@@ -378,6 +383,7 @@ export function fitModel(snapshot: Snapshot): ModelInfo {
       median_ratio: all.length > 0 ? Math.round(median(all) * 1e4) / 1e4 : 0.236,
       size_elasticity: Math.round(fitted.slope * 1e4) / 1e4,
       size_samples: fitted.n,
+      ratio_at_reference: Math.round(Math.exp(fitted.intercept + fitted.slope * Math.log(REFERENCE_TVL)) * 1e4) / 1e4,
     },
     sectors,
   };
@@ -447,53 +453,144 @@ function holdDays(age: number | null): number {
 }
 
 /**
- * The one action the category rewards, with the size, the limit and the cadence a farmer can follow.
- * The category is matched on words, never on a protocol name.
+ * The category's own steps: what the position is and how to keep it qualified. Each category gets a
+ * different number of steps and different wording, so two protocols never read as one template.
  */
-function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+function categorySteps(p: SnapshotProtocol, capital: number, chain: string, gas: number): string[] {
   const c = (p.category ?? '').toLowerCase();
   const n = p.name;
   const borrow = Math.max(10, Math.round(capital * 0.25));
   const slice = Math.max(10, Math.round(capital / 3));
-  if (c.includes('risk curator') || c.includes('allocator')) return `Deposit $${capital} of USDC into ${n}'s largest curated vault on ${chain} and keep it through two rebalances, about 60 days.`;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral market')) return `Supply $${capital} of USDC to ${n} on ${chain}, then borrow $${borrow} against it at no more than 60% LTV and hold both positions.`;
-  if (c.includes('basis')) return `Deposit $${capital} into ${n}'s basis strategy on ${chain} and hold through three funding cycles, about 24 days.`;
-  if (c.includes('dex')) return `Open a $${capital} range position in ${n}'s deepest pool on ${chain}, within 10% of the current price, and rebalance once a week.`;
-  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return `Trade $${capital} of notional on ${n} (${chain}) maker-only at no more than 2x leverage, one round trip a week.`;
-  if (c.includes('rwa') || c.includes('stablecoin issuer')) return `Mint or buy $${capital} of ${n}'s yield asset on ${chain} and hold it at least 30 days in the same wallet.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover from ${n} on ${chain} and keep the policy active for 90 days instead of letting it lapse.`;
-  if (c.includes('yield') || c.includes('farming')) return `Deposit $${capital} into ${n}'s flagship vault on ${chain} and harvest once a week rather than compounding.`;
-  if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${n} on ${chain} and hold the receipt token 30 days or more.`;
-  if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${n} and use the bridged funds inside its own app once.`;
-  if (c.includes('prediction')) return `Place one $${slice} position on each of three markets on ${n} and withdraw after they settle.`;
-  if (c.includes('chain')) return `Bridge $${capital} of USDC to ${n}, then do one swap and one deposit on its main app in the same week.`;
-  if (c.includes('payment')) return `Route $${capital} of payments through ${n} on ${chain} and keep the receipt for each one.`;
-  if (c.includes('index')) return `Mint $${capital} of ${n}'s index basket on ${chain} and hold the basket rather than trading it.`;
-  if (c.includes('governance')) return `Stake $${capital} with ${n} on ${chain} and vote on one proposal a week while it stays staked.`;
-  if (c.includes('privacy')) return `Deposit $${capital} into ${n}'s shielded pool on ${chain} and transact once a week from the same wallet.`;
-  if (c.includes('stable')) return `Mint $${capital} of the protocol's stable asset against collateral on ${chain} and hold it.`;
-  return `Deposit $${capital} of USDC into ${n} on ${chain} and keep the position open for the whole window.`;
+  const weekly = Math.max(10, Math.round(capital * 0.1));
+  const usd = (x: number): string => (x < 1 ? `$${x.toFixed(2)}` : `$${Math.round(x)}`);
+  if (c.includes('risk curator') || c.includes('allocator')) {
+    return [
+      `Deposit ${usd(capital)} of USDC into ${n}'s largest curated vault on ${chain} and stay through two rebalances so the deposit is not a one-block round trip. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 20 minutes.`,
+      `Read the vault's last two rebalance notes before you add more; if the curator changed its risk limits, keep the position at ${usd(capital)} rather than scaling. Cost: nothing but the reading. Time: 15 minutes.`,
+    ];
+  }
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral market')) {
+    return [
+      `Supply ${usd(capital)} of USDC to ${n} on ${chain}, then borrow ${usd(borrow)} against it at no more than 60% LTV so supply and borrow both count. Cost: ${usd(capital)} at work, about ${usd(gas * 2)} of gas. Time: 20 minutes.`,
+      `Repay and re-borrow ${usd(weekly)} once a week at a different size, which keeps the account active without raising its leverage. Cost: ${usd(gas * 2)} of gas a week. Time: 10 minutes a week.`,
+    ];
+  }
+  if (c.includes('basis')) {
+    return [
+      `Deposit ${usd(capital)} into ${n}'s basis strategy on ${chain} and hold through three funding cycles so the yield is not one day's funding. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 20 minutes.`,
+      `Check the strategy's spot and perp legs weekly; if the basis inverts, stay flat rather than adding. Cost: nothing but the check. Time: 5 minutes a week.`,
+    ];
+  }
+  if (c.includes('dex')) {
+    return [
+      `Open a ${usd(capital)} range position in ${n}'s deepest pool on ${chain}, within 10% of spot, rather than a full-range position. Cost: ${usd(capital)} at work, about ${usd(gas * 2)} of gas. Time: 20 minutes.`,
+      `Rebalance the range once a week and swap at least ${usd(weekly)} through the pool so volume, not only liquidity, is on record. Cost: ${usd(gas * 2)} a week. Time: 15 minutes a week.`,
+      `If the position leaves its range, close and reopen instead of holding a one-sided pool; the fee credit is not worth the impermanent loss. Cost: ${usd(gas)} per reopen. Time: 10 minutes.`,
+    ];
+  }
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) {
+    return [
+      `Trade ${usd(capital)} of notional on ${n} (${chain}) maker-only, at no more than 2x leverage, and close the round trip the same day. Cost: ${usd(capital)} margin, about ${usd(gas * 2)} of gas. Time: 15 minutes.`,
+      `Repeat one maker round trip a week at ${usd(weekly)} of notional; maker fills count and keep the fee bill near zero. Cost: ${usd(gas)} a week. Time: 10 minutes a week.`,
+    ];
+  }
+  if (c.includes('rwa') || c.includes('stablecoin issuer')) {
+    return [
+      `Mint or buy ${usd(capital)} of ${n}'s yield asset on ${chain} and hold it in the same wallet for at least 30 days, not a wrapped or lent-out copy. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 15 minutes.`,
+      `Check the issuer's own dashboard monthly for a season or points page, and keep the receipt of every mint. Cost: nothing. Time: 10 minutes a month.`,
+    ];
+  }
+  if (c.includes('insurance')) {
+    return [
+      `Buy ${usd(capital)} of cover from ${n} on ${chain} and keep the policy active for 90 days; a cancelled policy earns nothing. Cost: the premium plus about ${usd(gas)} of gas. Time: 15 minutes.`,
+    ];
+  }
+  if (c.includes('yield') || c.includes('farming')) {
+    return [
+      `Deposit ${usd(capital)} into ${n}'s flagship vault on ${chain} and harvest once a week instead of compounding every block. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 15 minutes.`,
+      `Keep one week of rewards unclaimed as a marker of activity, then claim the rest from the protocol's own page. Cost: ${usd(gas)} a month. Time: 10 minutes a month.`,
+    ];
+  }
+  if (c.includes('staking') || c.includes('restak')) {
+    return [
+      `Stake ${usd(capital)} of the chain's staking asset through ${n} on ${chain} and hold the receipt token for 30 days or more. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 15 minutes.`,
+    ];
+  }
+  if (c.includes('bridge')) {
+    return [
+      `Bridge ${usd(capital)} of USDC to ${chain} through ${n} and use the bridged funds inside its own app once, so the bridge and the app both see the wallet. Cost: ${usd(capital)} moved, about ${usd(gas)} of gas. Time: 20 minutes.`,
+    ];
+  }
+  if (c.includes('prediction')) {
+    return [
+      `Place one ${usd(slice)} position on each of three markets on ${n} and withdraw after they settle, rather than leaving the balance idle. Cost: ${usd(capital)} at work, about ${usd(gas * 2)} of gas. Time: 20 minutes.`,
+      `Take one position a week on a market that resolves within seven days, so the volume is spread over the window. Cost: ${usd(slice)} a week. Time: 10 minutes a week.`,
+    ];
+  }
+  if (c.includes('chain')) {
+    return [
+      `Bridge ${usd(capital)} of USDC to ${n}, then do one swap and one deposit on its main app in the same week, so the chain and its app both count the wallet. Cost: ${usd(capital)} moved, about ${usd(gas * 2)} of gas. Time: 25 minutes.`,
+    ];
+  }
+  if (c.includes('payment')) {
+    return [
+      `Route ${usd(capital)} of payments through ${n} on ${chain} in at least three separate transactions and keep every receipt. Cost: ${usd(capital)} moved, about ${usd(gas * 3)} of gas. Time: 20 minutes.`,
+    ];
+  }
+  if (c.includes('index')) {
+    return [
+      `Mint ${usd(capital)} of ${n}'s index basket on ${chain} and hold the basket instead of trading in and out. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 15 minutes.`,
+    ];
+  }
+  if (c.includes('governance')) {
+    return [
+      `Stake ${usd(capital)} with ${n} on ${chain} and vote on one proposal a week while it stays staked. Cost: ${usd(capital)} at work, about ${usd(gas)} a vote. Time: 10 minutes a week.`,
+    ];
+  }
+  if (c.includes('privacy')) {
+    return [
+      `Deposit ${usd(capital)} into ${n}'s shielded pool on ${chain} and transact once a week from the same wallet so the activity is not one deposit. Cost: ${usd(capital)} at work, about ${usd(gas * 2)} of gas. Time: 15 minutes.`,
+    ];
+  }
+  return [
+    `Deposit ${usd(capital)} of USDC into ${n} on ${chain} and keep the position open for the whole window. Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 20 minutes.`,
+  ];
 }
 
 /**
- * A protocol's farm plan: six steps, each with the cost and the time it takes. The plan is derived
- * from the protocol's own record (category, main chain, TVL, age), never from a name list.
+ * A protocol's farm plan: five to eight steps, each with the cost and the time it takes. The plan is
+ * built from the protocol's own record — category, main chain and its gas, TVL, seven-day change,
+ * age — never from a list of names, and no two categories share a step set.
  */
 export function farmSteps(p: SnapshotProtocol, score: Score): string[] {
   const chain = p.chains[0] ?? 'its main chain';
   const gas = gasFor(chain);
   const capital = capitalFor(p.tvl_usd);
   const hold = holdDays(score.age_days);
-  const monthly = Math.max(1, Math.round(capital * 0.25));
-  const usd = (n: number): string => (n < 1 ? `$${n.toFixed(2)}` : `$${Math.round(n)}`);
-  return [
-    `Create a fresh wallet for this farm only and fund it with ${usd(capital)} of USDC plus ${usd(gas)} for gas on ${chain}. Cost: ${usd(capital)} capital, ${usd(gas)} gas. Time: 10 minutes.`,
-    `${actionFor(p, capital, chain)} Cost: ${usd(capital)} at work, about ${usd(gas)} of gas. Time: 15 to 20 minutes.`,
-    `Make one qualifying action a week — a deposit, a swap, a borrow or a vote — of at least ${usd(monthly)} so activity is recorded in more than one week. Cost: ${usd(gas * 0.5)} to ${usd(gas)} a week. Time: 10 minutes a week.`,
-    `Hold the position at least ${hold} days so it spans several scoring snapshots, and do not unwind in the first month. Cost: the ${usd(capital)} stays in place. Time: ${hold} days.`,
-    `Check ${p.name}'s own site or app monthly for a points, season or rewards page, and claim only from a link the protocol itself publishes. Cost: ${usd(0)} to check, never pay to claim. Time: 10 minutes a month.`,
-    `Log the wallet, the dates, every transaction and the gas paid in a farm sheet, and unwind in one go when the season ends. Cost: nothing but the ${usd(gas)} exit gas. Time: 15 minutes.`,
+  const g = score.growth_pct;
+  const usd = (x: number): string => (x < 1 ? `$${x.toFixed(2)}` : `$${Math.round(x)}`);
+  const ageText = score.age_days === null ? 'no listing date on record' : `${score.age_days} days`;
+  const steps: string[] = [
+    gas >= 5
+      ? `Fund a dedicated wallet with ${usd(capital)} of USDC and ${usd(gas * 2)} of gas on ${chain}; batch every action into two sessions, since one transaction costs about ${usd(gas)}. Cost: ${usd(capital)} capital, ${usd(gas * 2)} gas. Time: 10 minutes.`
+      : `Fund a dedicated wallet with ${usd(capital)} of USDC and ${usd(gas * 4)} of gas on ${chain}; gas is cheap there, so one wallet covers every step. Cost: ${usd(capital)} capital, ${usd(gas * 4)} gas. Time: 10 minutes.`,
+    ...categorySteps(p, capital, chain, gas),
   ];
+  if (g <= -10) {
+    steps.push(`TVL is ${g.toFixed(1)}% lower over seven days: open half the position now (${usd(Math.round(capital / 2))}) and add the rest only after two weekly closes hold. Cost: ${usd(Math.round(capital / 2))} staged. Time: 2 weeks.`);
+  } else if (g < 0) {
+    steps.push(`TVL is ${Math.abs(g).toFixed(1)}% off over seven days: size the position normally but stage the second half a week later. Cost: ${usd(capital)} staged. Time: 1 week.`);
+  } else if (g <= 10) {
+    steps.push(`TVL is up ${g.toFixed(1)}% over seven days: enter at full size now and do not chase a second top-up this month. Cost: ${usd(capital)}. Time: 15 minutes.`);
+  } else {
+    steps.push(`TVL is up ${g.toFixed(1)}% in a week: put a quarter in now (${usd(Math.round(capital / 4))}) and wait for a pullback before the rest, so you are not buying the top. Cost: ${usd(capital)} total. Time: 2 weeks.`);
+  }
+  steps.push(
+    `Hold at least ${hold} days: ${p.name} has run ${ageText} without a recorded token, so activity across several snapshots counts for more than one big week. Cost: the ${usd(capital)} stays in place. Time: ${hold} days.`,
+    `Open ${p.name}'s own site or app monthly for a points, season or rewards page, and claim only from a link the protocol itself publishes. Cost: nothing to check, never pay to claim. Time: 10 minutes a month.`,
+    `Unwind in one go when the season ends, and log the wallet, dates, every transaction and the gas paid; expect about ${usd(gas)} to exit. Cost: ${usd(gas)} exit gas. Time: 15 minutes.`,
+  );
+  return steps;
 }
 
 /** The live-token protocols, by market cap: the market's own values, inside the calibration band. */
@@ -584,6 +681,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     },
     rows: board,
     live,
+    calibration: snapshot.protocols
+      .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= MIN_TVL)
+      .map((p) => ({ tvl_usd: p.tvl_usd, ratio: (p.mcap_usd as number) / p.tvl_usd }))
+      .filter((r) => Number.isFinite(r.ratio) && r.ratio >= MIN_RATIO && r.ratio <= MAX_RATIO)
+      .slice(0, 200)
+      .map((r) => ({ tvl_usd: r.tvl_usd, ratio: Math.round(r.ratio * 1e4) / 1e4 })),
   };
   return { board, radar };
 }

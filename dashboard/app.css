@@ -207,6 +207,8 @@ table.sectors td { border-bottom: 1px solid rgba(255, 255, 255, 0.04); color: va
 table.sectors td.strong { color: var(--green); }
 table.sectors td.unused { color: var(--dim); }
 table.sectors sup { color: var(--dim); font-size: 8px; margin-left: 1px; }
+.chart { margin-top: 12px; padding: 10px 10px 4px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.25); }
+.chart .hint { margin: 2px 0 4px; }
 
 /* ---------------------------------------------------------------- drawer */
 .scrim { position: fixed; inset: 0; background: rgba(3, 5, 8, 0.62); backdrop-filter: blur(2px); z-index: 40; }

@@ -175,6 +175,38 @@
       '<div class="tbody"><table><tbody>' + rows + '</tbody></table></div>';
   }
 
+  // The calibration chart: every live-token FDV/TVL the fit read, and the line it fitted.
+  function calibrationChart() {
+    var m = D.model, pts = D.calibration || [];
+    var W = 340, H = 152, L = 34, B = 20, T = 8, R = 8;
+    var x0 = 6, x1 = 11, y0 = -1.7, y1 = 1.3;
+    function px(tvl) { return L + (Math.log10(tvl) - x0) / (x1 - x0) * (W - L - R); }
+    function py(r) { return H - B - (Math.log10(r) - y0) / (y1 - y0) * (H - B - T); }
+    var grid = '';
+    [[-1, '0.1×'], [0, '1×'], [1, '10×']].forEach(function (g) {
+      grid += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + py(Math.pow(10, g[0])).toFixed(1) + '" y2="' + py(Math.pow(10, g[0])).toFixed(1) + '" stroke="rgba(255,255,255,.06)"/>' +
+        '<text x="2" y="' + (py(Math.pow(10, g[0])) + 3).toFixed(1) + '" fill="#64718a" font-size="7">' + g[1] + '</text>';
+    });
+    [[6, '$1M'], [8, '$100M'], [11, '$100B']].forEach(function (g) {
+      grid += '<line x1="' + px(Math.pow(10, g[0])).toFixed(1) + '" x2="' + px(Math.pow(10, g[0])).toFixed(1) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="rgba(255,255,255,.05)"/>' +
+        '<text x="' + (px(Math.pow(10, g[0])) - 8).toFixed(1) + '" y="' + (H - 6) + '" fill="#64718a" font-size="7">' + g[1] + '</text>';
+    });
+    var dots = pts.map(function (p) {
+      var x = px(p.tvl_usd), y = py(p.ratio);
+      if (x < L || x > W - R || y < T || y > H - B) return '';
+      return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="1.4" fill="#6dc8ff" opacity=".5"/>';
+    }).join('');
+    var path = '';
+    for (var i = 0; i <= 30; i++) {
+      var tvl = Math.pow(10, x0 + (x1 - x0) * i / 30);
+      var r = m.fitted.ratio_at_reference * Math.pow(tvl / m.reference_tvl_usd, m.fitted.size_elasticity);
+      path += (i ? 'L' : 'M') + px(tvl).toFixed(1) + ' ' + py(r).toFixed(1) + ' ';
+    }
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="152" role="img" aria-label="Live-token FDV/TVL against TVL, with the fitted line">' +
+      grid + dots + '<path d="' + path + '" fill="none" stroke="#58f2a8" stroke-width="1.6"/>' +
+      '<circle cx="' + px(m.reference_tvl_usd).toFixed(1) + '" cy="' + py(m.fitted.ratio_at_reference).toFixed(1) + '" r="2.6" fill="#58f2a8"/></svg>';
+  }
+
   function modelView() {
     var m = D.model;
     // The multiple the board uses, recomputed here from the prior, the live observations and their
@@ -203,7 +235,10 @@
       m.fitted.size_elasticity.toFixed(3) + '</b>, the size factor used here.</p>' +
       '<p>Growth is asymmetric: +55% of a rise counts, 65% of a fall. Readiness runs from ' + m.readiness_floor.toFixed(2) +
       ' at a new listing to 1.00 for a protocol that has run years without a token, with a ' + m.readiness_tau_days + '-day half-life. ' +
-      'Breadth adds ' + (m.breadth_step * 100).toFixed(0) + '% per doubling of chains, up to ' + m.breadth_cap_bits + ' doublings.</p></section>' +
+      'Breadth adds ' + (m.breadth_step * 100).toFixed(0) + '% per doubling of chains, up to ' + m.breadth_cap_bits + ' doublings.</p>' +
+      '<div class="chart">' + calibrationChart() +
+      '<p class="hint">Each dot is one live-token protocol the fit read (' + m.fitted.samples + '); the green line is the fitted relation, ' +
+      mult(m.fitted.ratio_at_reference) + ' at $100M of TVL and ' + m.fitted.size_elasticity.toFixed(2) + ' per e-fold of size.</p></div></section>' +
       '<section class="card wide"><h3>Sector multiples, from the snapshot’s own live tokens</h3>' +
       '<p class="hint">A prior, the live observations in that category, their median FDV/TVL, and the multiple the board uses. ' +
       'A category needs ' + m.shrink_weight + ' or more live tokens before its median moves the prior; rows marked <sup>p</sup> keep the prior.</p>' +
