@@ -140,7 +140,7 @@
     var body = rows.map(function (r) {
       var w = Math.max(2, Math.round((r.implied_value_usd / MAX) * 100));
       return '<tr data-slug="' + esc(r.slug) + '" tabindex="0"' + (state.slug === r.slug ? ' class="on"' : '') + '>' +
-        '<td class="c-rank"><span class="rk' + (r.rank <= 3 ? ' top' : '') + '">' + r.rank + '</span></td>' +
+        '<td class="c-rank"><span class="rk' + (r.rank <= 3 ? ' top' : '') + '">' + r.rank + '</span><i class="vd ' + r.economics.verdict + '" title="' + (r.economics.verdict === 'farm' ? 'farm now: net $' + r.economics.net_week_usd.toFixed(2) + ' a week' : r.economics.verdict === 'marginal' ? 'marginal: net $' + r.economics.net_week_usd.toFixed(2) + ' a week' : 'skip: the gas costs more than the expected value') + '"></i></td>' +
         '<td class="c-proto"><span class="nm">' + esc(r.name) + (r.watchlist ? '<i class="wl" title="On the $50M watchlist">WL</i>' : '') + '</span>' +
           '<span class="sl">' + esc(r.slug) + '</span></td>' +
         '<td class="c-cat">' + esc(r.category || 'none') + '</td>' +
@@ -320,8 +320,8 @@
       mult(m.fitted.ratio_at_reference) + ' at $100M of TVL and ' + m.fitted.size_elasticity.toFixed(2) + ' per e-fold of size.</p></div></section>' +
       '<section class="card"><h3>Validation, out of sample</h3>' +
       '<p>Token odds are fitted on every protocol and scored on the half the fit did not see: <b>' + D.odds_model.auc_holdout.toFixed(3) +
-      '</b> AUC and <b>' + D.odds_model.logloss_holdout.toFixed(3) + '</b> log-loss against a base rate of <b>' + D.odds_model.base_rate.toFixed(3) +
-      '</b>, over ' + D.odds_model.samples + ' protocols in ' + D.odds_model.folds + ' folds.</p>' +
+      '</b> AUC, <b>' + D.odds_model.logloss_holdout.toFixed(3) + '</b> log-loss and <b>' + D.odds_model.brier_holdout.toFixed(3) +
+      '</b> Brier against a base rate of <b>' + D.odds_model.base_rate.toFixed(3) + '</b>, over ' + D.odds_model.samples + ' protocols in ' + D.odds_model.folds + ' folds.</p>' +
       '<p>The implied value is the fitted FDV/TVL line applied to the protocol’s TVL. The live tokens scatter <b>' + D.spread.q25.toFixed(2) +
       '× to ' + D.spread.q75.toFixed(2) + '×</b> around that line, which is the P25–P75 band every row carries, at a log RMSE of <b>' +
       D.spread.rmse_log.toFixed(2) + '</b> over ' + D.spread.n + ' protocols; the band holds ' +
@@ -469,7 +469,8 @@
         '<span class="sep">×</span><b>growth</b> <span>(7d, asymmetric)</span>' +
         '<span class="sep">×</span><b>readiness</b> <span>(age without a token)</span>' +
         '<span class="sep">×</span><b>breadth</b> <span>(chains)</span>' +
-        '<span class="sep">·</span><em>every row recomputed from the snapshot</em>';
+        '<span class="sep">·</span><em>every row recomputed from the snapshot</em>' +
+        '<span class="sep">·</span><span class="vdk"><i class="vd farm"></i>farm</span><span class="vdk"><i class="vd marginal"></i>marginal</span><span class="vdk"><i class="vd skip"></i>skip</span>';
     }
     if (state.slug && bySlug[state.slug]) openDetail(state.slug);
     if (state.tab === 'model') {

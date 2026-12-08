@@ -229,6 +229,13 @@ table.sectors sup { color: var(--dim); font-size: 8px; margin-left: 1px; }
 .lstatus.live-token { color: var(--blue); border-color: rgba(109, 200, 255, 0.3); }
 .mini { margin-top: 10px; font-size: 11.5px; color: var(--muted); }
 .mini b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.vd { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: 1px; }
+.rk + .vd { margin-left: 5px; }
+.vd.farm { background: var(--green); }
+.vd.marginal { background: var(--amber); }
+.vd.skip { background: #3c4657; }
+.vdk { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; color: var(--dim); }
+.vdk .vd { margin: 0; }
 
 /* ---------------------------------------------------------------- drawer */
 .scrim { position: fixed; inset: 0; background: rgba(3, 5, 8, 0.62); backdrop-filter: blur(2px); z-index: 40; }

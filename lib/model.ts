@@ -798,6 +798,7 @@ export interface OddsModel {
   auc_in: number;
   auc_holdout: number;
   logloss_holdout: number;
+  brier_holdout: number;
   samples: number;
   positives: number;
   folds: number;
@@ -896,6 +897,7 @@ export function trainOdds(snapshot: Snapshot): OddsModel {
   const wAll = fitLogistic(X, Y, 400, 0.8);
   const aucs: number[] = [];
   const losses: number[] = [];
+  const briers: number[] = [];
   for (const fold of [0, 1]) {
     const trX: number[][] = [], trY: number[] = [], teX: number[][] = [], teY: number[] = [];
     for (let i = 0; i < X.length; i++) {
@@ -906,6 +908,7 @@ export function trainOdds(snapshot: Snapshot): OddsModel {
     const scores = teX.map((x) => sigmoid(dot(x, w)));
     aucs.push(aucOf(scores, teY));
     losses.push(logLoss(scores, teY));
+    briers.push(scores.reduce((a, sc, i) => a + (sc - teY[i]!) ** 2, 0) / scores.length);
   }
   const positives = Y.reduce((a, b) => a + b, 0);
   return {
@@ -915,6 +918,7 @@ export function trainOdds(snapshot: Snapshot): OddsModel {
     auc_in: Math.round(aucOf(X.map((x) => sigmoid(dot(x, wAll))), Y) * 1e4) / 1e4,
     auc_holdout: Math.round((aucs.reduce((a, b) => a + b, 0) / Math.max(1, aucs.length)) * 1e4) / 1e4,
     logloss_holdout: Math.round((losses.reduce((a, b) => a + b, 0) / Math.max(1, losses.length)) * 1e4) / 1e4,
+    brier_holdout: Math.round((briers.reduce((a, b) => a + b, 0) / Math.max(1, briers.length)) * 1e4) / 1e4,
     samples: Y.length,
     positives,
     folds: aucs.length,
@@ -967,19 +971,21 @@ export interface Economics {
   verdict: 'farm' | 'marginal' | 'skip';
 }
 
-/** The farmer's share of a launched token's value, the model's one external assumption. */
+/** The farmer's share of a launched token's value, the model's first external assumption. */
 export const FARM_SHARE = 0.05;
+/** The share of a protocol's TVL that actively farms, the second external assumption. */
+export const FARM_PARTICIPATION = 0.16;
 
 export function economicsFor(p: SnapshotProtocol, odds: number, implied: number, age: number | null): Economics {
   const capital = p.tvl_usd >= 2_000_000_000 ? 500 : p.tvl_usd >= 500_000_000 ? 300 : p.tvl_usd >= 100_000_000 ? 200 : p.tvl_usd >= 25_000_000 ? 100 : 50;
   const hold = age === null ? 45 : age < 180 ? 75 : age < 400 ? 60 : 45;
   const gas = gasFor(p.chains[0] ?? '');
   const weeks = hold / 7;
-  const expected = (odds * implied * FARM_SHARE * capital) / p.tvl_usd;
+  const expected = (odds * implied * FARM_SHARE * capital) / (p.tvl_usd * FARM_PARTICIPATION);
   const weeklyGas = gas * 1.5;
   const netWeek = expected / weeks - weeklyGas;
   const netHour = netWeek / 1.5;
-  const verdict: Economics['verdict'] = netWeek >= 2 ? 'farm' : netWeek >= 0.3 ? 'marginal' : 'skip';
+  const verdict: Economics['verdict'] = netWeek >= 0.5 ? 'farm' : netWeek >= 0 ? 'marginal' : 'skip';
   const r2 = (x: number): number => Math.round(x * 100) / 100;
   return { capital_usd: capital, weeks, weekly_gas_usd: r2(weeklyGas), expected_usd: r2(expected), net_week_usd: r2(netWeek), net_hour_usd: r2(netHour), verdict };
 }
