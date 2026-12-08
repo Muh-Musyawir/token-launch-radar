@@ -447,26 +447,32 @@ function holdDays(age: number | null): number {
 }
 
 /**
- * The one action the category rewards, written for a farmer holding `capital` on `chain`.
+ * The one action the category rewards, with the size, the limit and the cadence a farmer can follow.
  * The category is matched on words, never on a protocol name.
  */
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
   const n = p.name;
-  if (c.includes('risk curator') || c.includes('allocator')) return `Deposit $${capital} of USDC into ${n}'s largest curated vault on ${chain} and leave it across the next two rebalances.`;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral market')) return `Supply $${capital} of USDC to ${n} on ${chain}, then borrow 25% of it and keep both sides open.`;
-  if (c.includes('basis')) return `Deposit $${capital} of USDC into ${n}'s basis strategy on ${chain} and hold the shares through at least three funding cycles.`;
-  if (c.includes('dex') || c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return `Provide or trade $${capital} on ${n} on ${chain}: one range position or one small maker order a week, closed each time.`;
-  if (c.includes('rwa') || c.includes('stablecoin issuer')) return `Mint or buy $${capital} of ${n}'s yield asset on ${chain} and hold it in the same wallet for the full window.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover from ${n} on ${chain} and keep the policy active; do not let it lapse early.`;
-  if (c.includes('yield') || c.includes('farming')) return `Deposit $${capital} into ${n}'s flagship vault on ${chain} and harvest once a week instead of compounding.`;
-  if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${n} on ${chain} and hold the receipt token.`;
+  const borrow = Math.max(10, Math.round(capital * 0.25));
+  const slice = Math.max(10, Math.round(capital / 3));
+  if (c.includes('risk curator') || c.includes('allocator')) return `Deposit $${capital} of USDC into ${n}'s largest curated vault on ${chain} and keep it through two rebalances, about 60 days.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral market')) return `Supply $${capital} of USDC to ${n} on ${chain}, then borrow $${borrow} against it at no more than 60% LTV and hold both positions.`;
+  if (c.includes('basis')) return `Deposit $${capital} into ${n}'s basis strategy on ${chain} and hold through three funding cycles, about 24 days.`;
+  if (c.includes('dex')) return `Open a $${capital} range position in ${n}'s deepest pool on ${chain}, within 10% of the current price, and rebalance once a week.`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return `Trade $${capital} of notional on ${n} (${chain}) maker-only at no more than 2x leverage, one round trip a week.`;
+  if (c.includes('rwa') || c.includes('stablecoin issuer')) return `Mint or buy $${capital} of ${n}'s yield asset on ${chain} and hold it at least 30 days in the same wallet.`;
+  if (c.includes('insurance')) return `Buy $${capital} of cover from ${n} on ${chain} and keep the policy active for 90 days instead of letting it lapse.`;
+  if (c.includes('yield') || c.includes('farming')) return `Deposit $${capital} into ${n}'s flagship vault on ${chain} and harvest once a week rather than compounding.`;
+  if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${n} on ${chain} and hold the receipt token 30 days or more.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${n} and use the bridged funds inside its own app once.`;
-  if (c.includes('prediction')) return `Fund $${capital} on ${n}, place one position on each of three markets and withdraw after they settle.`;
-  if (c.includes('chain')) return `Bridge $${capital} of USDC to ${n} and do one swap and one deposit on its main app.`;
-  if (c.includes('payment')) return `Route $${capital} of a payment through ${n} on ${chain} and keep the receipt.`;
-  if (c.includes('index')) return `Mint $${capital} of ${n}'s index on ${chain} and hold the basket.`;
-  return `Deposit $${capital} of USDC into ${n} on ${chain} and keep the position open.`;
+  if (c.includes('prediction')) return `Place one $${slice} position on each of three markets on ${n} and withdraw after they settle.`;
+  if (c.includes('chain')) return `Bridge $${capital} of USDC to ${n}, then do one swap and one deposit on its main app in the same week.`;
+  if (c.includes('payment')) return `Route $${capital} of payments through ${n} on ${chain} and keep the receipt for each one.`;
+  if (c.includes('index')) return `Mint $${capital} of ${n}'s index basket on ${chain} and hold the basket rather than trading it.`;
+  if (c.includes('governance')) return `Stake $${capital} with ${n} on ${chain} and vote on one proposal a week while it stays staked.`;
+  if (c.includes('privacy')) return `Deposit $${capital} into ${n}'s shielded pool on ${chain} and transact once a week from the same wallet.`;
+  if (c.includes('stable')) return `Mint $${capital} of the protocol's stable asset against collateral on ${chain} and hold it.`;
+  return `Deposit $${capital} of USDC into ${n} on ${chain} and keep the position open for the whole window.`;
 }
 
 /**

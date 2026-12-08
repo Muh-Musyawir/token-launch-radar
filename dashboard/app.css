@@ -96,6 +96,15 @@ h1 { font-size: 15px; letter-spacing: .26em; font-weight: 700; }
 .tabs button.on { color: var(--text); border-bottom-color: var(--green); }
 .tabs button.on span { color: var(--green); }
 
+.formula {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 7px 20px; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .01em;
+  background: rgba(255, 255, 255, 0.012);
+}
+.formula b { color: var(--muted); font-weight: 600; }
+.formula em { color: var(--green); font-style: normal; }
+.formula .sep { color: rgba(255, 255, 255, 0.16); }
 .toolbar { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
 .search, .sortbox { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; }
 .search { flex: 0 1 340px; color: var(--dim); }
@@ -138,6 +147,7 @@ th {
   font-weight: 600; padding: 10px 12px 9px; border-bottom: 1px solid var(--line2); white-space: nowrap;
 }
 th[data-sort] { cursor: pointer; user-select: none; }
+.sarrow { font-style: normal; color: var(--green); margin-left: 4px; }
 th[data-sort]:hover { color: var(--text); }
 .c-rank { width: 46px; text-align: right; }
 .c-proto { width: 25%; }

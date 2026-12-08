@@ -9,7 +9,7 @@
   if (!D) return;
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { tab: 'board', q: '', cat: 'all', chain: 'all', watch: false, sort: 'rank', dir: 1, slug: null };
+  var state = { tab: 'board', q: '', cat: 'all', chain: 'all', watch: false, sort: 'implied', dir: -1, slug: null };
   var MAX = Math.max.apply(null, D.rows.map(function (r) { return r.implied_value_usd; }));
   var bySlug = {};
   D.rows.forEach(function (r) { bySlug[r.slug] = r; });
@@ -71,6 +71,7 @@
   }
   var SORT = {
     rank: function (r) { return r.rank; },
+    implied: function (r) { return r.implied_value_usd; },
     tvl: function (r) { return r.tvl_usd; },
     growth: function (r) { return r.change_7d === null ? -999 : r.change_7d; },
     age: function (r) { return r.age_days === null ? -1 : r.age_days; },
@@ -86,7 +87,6 @@
       if (x > y) return state.dir;
       return a.rank - b.rank;
     });
-    if (state.sort === 'rank' && state.dir === -1) list = D.rows.filter(matches);
     return list;
   }
 
@@ -121,16 +121,19 @@
 
   function boardView() {
     var rows = visible();
+    function arrow(key) {
+      return state.sort === key ? '<i class="sarrow">' + (state.dir === 1 ? '↑' : '↓') + '</i>' : '';
+    }
     var head = '<div class="thead"><table><thead><tr>' +
-      '<th class="c-rank" data-sort="rank">#</th>' +
+      '<th class="c-rank" data-sort="rank">#' + arrow('rank') + '</th>' +
       '<th class="c-proto">Protocol</th>' +
       '<th class="c-cat">Category</th>' +
       '<th class="c-chains">Chains</th>' +
-      '<th class="c-num" data-sort="tvl">TVL</th>' +
-      '<th class="c-num" data-sort="growth">7d</th>' +
-      '<th class="c-num" data-sort="age">No token</th>' +
-      '<th class="c-num" data-sort="ratio">Implied/TVL</th>' +
-      '<th class="c-imp" data-sort="rank">Implied launch value</th>' +
+      '<th class="c-num" data-sort="tvl">TVL' + arrow('tvl') + '</th>' +
+      '<th class="c-num" data-sort="growth">7d' + arrow('growth') + '</th>' +
+      '<th class="c-num" data-sort="age">No token' + arrow('age') + '</th>' +
+      '<th class="c-num" data-sort="ratio">Implied/TVL' + arrow('ratio') + '</th>' +
+      '<th class="c-imp" data-sort="implied">Implied launch value' + arrow('implied') + '</th>' +
       '</tr></thead></table></div>';
     var body = rows.map(function (r) {
       var w = Math.max(2, Math.round((r.implied_value_usd / MAX) * 100));
@@ -287,8 +290,8 @@
     if (state.cat !== 'all') parts.push('c=' + encodeURIComponent(state.cat));
     if (state.chain !== 'all') parts.push('chain=' + encodeURIComponent(state.chain));
     if (state.watch) parts.push('watch=1');
-    if (state.sort !== 'rank') parts.push('sort=' + state.sort);
-    if (state.dir !== 1) parts.push('dir=-1');
+    if (state.sort !== 'implied') parts.push('sort=' + state.sort);
+    if (state.dir !== -1) parts.push('dir=-1');
     var h = parts.length ? '#' + parts.join('&') : ' ';
     if (location.hash !== h) history.replaceState(null, '', h);
   }
@@ -324,13 +327,23 @@
     $('sort').value = state.sort;
     $('watch').setAttribute('aria-pressed', state.watch ? 'true' : 'false');
     $('watch').classList.toggle('on', state.watch);
-    $('dir').textContent = state.dir === 1 ? '↓' : '↑';
+    $('dir').textContent = state.dir === 1 ? '↑' : '↓';
     activeChips();
     var view = state.tab === 'board' ? boardView() : state.tab === 'live' ? liveView() : modelView();
     $('view').innerHTML = view;
     var boardTab = state.tab === 'board';
     $('toolbar').style.display = boardTab ? '' : 'none';
     $('active').style.display = boardTab ? '' : 'none';
+    $('formula').style.display = boardTab ? '' : 'none';
+    if (boardTab) {
+      $('formula').innerHTML = '<span>implied value</span><span class="sep">=</span><b>TVL</b>' +
+        '<span class="sep">×</span><b>sector</b> <span>(' + D.model.fitted.samples + ' live tokens, median ' + mult(D.model.fitted.median_ratio) + ')</span>' +
+        '<span class="sep">×</span><b>size</b> <span>(elasticity ' + D.model.fitted.size_elasticity.toFixed(2) + ')</span>' +
+        '<span class="sep">×</span><b>growth</b> <span>(7d, asymmetric)</span>' +
+        '<span class="sep">×</span><b>readiness</b> <span>(age without a token)</span>' +
+        '<span class="sep">×</span><b>breadth</b> <span>(chains)</span>' +
+        '<span class="sep">·</span><em>every row recomputed from the snapshot</em>';
+    }
     if (state.slug && bySlug[state.slug]) openDetail(state.slug);
     syncHash();
   }
@@ -355,7 +368,7 @@
   $('cat').addEventListener('change', function (e) { state.cat = e.target.value; render(); });
   $('chain').addEventListener('change', function (e) { state.chain = e.target.value; render(); });
   $('watch').addEventListener('click', function () { state.watch = !state.watch; render(); });
-  $('sort').addEventListener('change', function (e) { state.sort = e.target.value; render(); });
+  $('sort').addEventListener('change', function (e) { state.sort = e.target.value; state.dir = e.target.value === 'name' ? 1 : -1; render(); });
   $('dir').addEventListener('click', function () { state.dir = -state.dir; render(); });
   $('tabs').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-tab]');
@@ -379,7 +392,7 @@
     var th = e.target.closest('th[data-sort]');
     if (th) {
       var s = th.getAttribute('data-sort');
-      if (state.sort === s) state.dir = -state.dir; else { state.sort = s; state.dir = s === 'rank' ? 1 : -1; }
+      if (s === 'rank') { state.sort = 'rank'; state.dir = 1; } else if (state.sort === s) { state.dir = -state.dir; } else { state.sort = s; state.dir = -1; }
       render();
       return;
     }
