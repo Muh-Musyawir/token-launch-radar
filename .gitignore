@@ -1,0 +1,8 @@
+out/
+out2/
+raw-*.png
+shot-*.png
+dom.html
+__pycache__/
+node_modules/
+*.log

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar: pre-token protocols ranked by implied launch value</title>
+<meta name="description" content="A radar of every protocol in the snapshot that records no token, ranked by the value its launch would imply.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="pulse" aria-hidden="true"></span>
+    <div>
+      <h1>TOKEN RADAR</h1>
+      <p>pre-token launch intelligence · snapshot <span id="asof"></span></p>
+    </div>
+  </div>
+  <div class="top-right">
+    <span class="chip" id="model-chip"></span>
+    <span class="chip quiet" id="source-chip"></span>
+  </div>
+</header>
+
+<section class="stats" id="stats" aria-label="Snapshot at a glance"></section>
+
+<nav class="tabs" id="tabs" role="tablist" aria-label="Views"></nav>
+
+<div class="toolbar" id="toolbar">
+  <label class="search">
+    <span aria-hidden="true">⌕</span>
+    <input id="q" type="search" placeholder="Search protocol, slug or category" autocomplete="off" spellcheck="false" aria-label="Search protocols">
+  </label>
+  <select id="cat" aria-label="Filter by category"></select>
+  <select id="chain" aria-label="Filter by chain"></select>
+  <button id="watch" class="toggle" type="button" aria-pressed="false">Watchlist only</button>
+  <label class="sortbox">
+    <span>Sort</span>
+    <select id="sort" aria-label="Sort the board">
+      <option value="rank">Implied value</option>
+      <option value="tvl">TVL</option>
+      <option value="growth">7-day change</option>
+      <option value="age">Age without a token</option>
+      <option value="ratio">Implied / TVL</option>
+      <option value="name">Name</option>
+    </select>
+  </label>
+  <button id="dir" class="toggle" type="button" aria-label="Sort direction">↓</button>
+  <div class="shown" id="shown"></div>
+</div>
+
+<div class="chips" id="active"></div>
+
+<main id="view" class="view" tabindex="-1"></main>
+
+<aside id="drawer" class="drawer" aria-hidden="true" aria-label="Protocol detail"></aside>
+<div id="scrim" class="scrim" hidden></div>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
